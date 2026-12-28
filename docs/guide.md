@@ -55,11 +55,11 @@ autosuggest_style = "fg=8"
 | `~/.config/rzsh.toml` | 用户配置 |
 | `~/.cache/rzsh/` | 各终端共享的初始化和补全缓存 |
 
-支持 `XDG_CONFIG_HOME` 和 `XDG_CACHE_HOME`。安装器使用导出的 `ZDOTDIR` 定位 `.zshrc`。可用 `RZSH_CONFIG` 临时指定其他配置文件。安装脚本会校验发行包的 SHA-256。通用二进制使用 ad hoc 签名，未做 Apple 公证。
+支持 `XDG_CONFIG_HOME` 和 `XDG_CACHE_HOME`。安装器使用导出的 `ZDOTDIR` 定位 `.zshrc`。可用 `RZSH_CONFIG` 临时指定其他配置文件。安装脚本会校验发行包的 SHA-256。两个架构的二进制均使用 ad hoc 签名，未做 Apple 公证。
 
 ## 更新
 
-`rzsh upgrade --check` 只检查新版本。`rzsh upgrade` 通过 [self_update](https://github.com/jaemk/self_update) 读取 GitHub 最新正式版的 `rzsh.json`，无需登录。升级时先在临时目录下载 macOS 通用二进制，校验 SHA-256 和版本号，再由新版本的安装器更新二进制和加载脚本。现有配置会保留。日常启动终端时不会联网检查更新。
+`rzsh upgrade --check` 只检查新版本。`rzsh upgrade` 通过 [self_update](https://github.com/jaemk/self_update) 读取 GitHub 最新正式版的 `rzsh.json`，无需登录。安装和升级时会自动识别 Mac 架构，在临时目录下载对应的 `rzsh-macos-arm64` 或 `rzsh-macos-x86_64`，校验 SHA-256 和版本号，再由新版本的安装器更新二进制和加载脚本。现有配置会保留。日常启动终端时不会联网检查更新。
 
 ## 从源码构建
 
@@ -68,11 +68,11 @@ cargo build --release --locked
 ./target/release/rzsh install
 ```
 
-打包通用二进制需要 macOS 命令行工具和两个 Rust 编译目标。
+分别打包两个架构需要 macOS 命令行工具和两个 Rust 编译目标。
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./scripts/build.sh
 ```
 
-发布时将 `target/dist/` 中的通用二进制、SHA-256 校验文件和 `rzsh.json` 一同上传到对应的正式版。同步更新 `install.sh` 中的版本与校验值。
+构建产物位于 `target/dist/v<版本号>/`。将生成的 `install.sh` 复制到仓库根目录并提交，脚本已包含版本号和两个架构的校验值。发布时上传该版本目录下的安装脚本、两个二进制、对应的 SHA-256 文件和 `rzsh.json`，以及仓库根目录的 `THIRD_PARTY_LICENSES.txt`。
