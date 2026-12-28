@@ -1,0 +1,3 @@
+modules = ["git", "completion", "directories", "history", "key-bindings", "shell", "highlighting"]
+git_status = true
+untracked = true

@@ -1,0 +1,10 @@
+# Enable any of git, completion, directories, history, key-bindings, shell, highlighting.
+modules = ["git", "completion"]
+
+# Git prompt, independent of the git module.
+git_status = true
+untracked = true
+git_timeout_ms = 500
+
+# Set false if another script reads _comps during shell initialization.
+parallel_completion = true

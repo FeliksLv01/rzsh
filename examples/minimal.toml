@@ -1,0 +1,4 @@
+# Only the robbyrussell prompt. Git aliases and completion are independent.
+modules = []
+git_status = true
+untracked = false

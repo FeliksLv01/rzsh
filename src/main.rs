@@ -1,0 +1,133 @@
+mod aliases;
+mod highlight;
+mod install;
+mod prompt;
+mod shell;
+use serde::Deserialize;
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum Module {
+    Completion,
+    Directories,
+    History,
+    KeyBindings,
+    Shell,
+    Git,
+    Highlighting,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    modules: Vec<Module>,
+    parallel_completion: bool,
+    git_timeout_ms: u32,
+    git_status: bool,
+    untracked: bool,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            modules: vec![],
+            parallel_completion: true,
+            git_timeout_ms: 500,
+            git_status: true,
+            untracked: true,
+        }
+    }
+}
+
+fn config() -> Result<Config, Box<dyn std::error::Error>> {
+    let explicit = env::var_os("RZSH_CONFIG");
+    let path = match &explicit {
+        Some(file) => PathBuf::from(file),
+        None => env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config")
+            })
+            .join("rzsh.toml"),
+    };
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(toml::from_str(&s)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && explicit.is_none() => {
+            Ok(Config::default())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--version" | "-V") => println!("rzsh {}", env!("CARGO_PKG_VERSION")),
+        None | Some("--help" | "-h") => println!(
+            "rzsh install [default|minimal|full] | uninstall [--purge] | init zsh | loader | prompt [STATUS] | timings | licenses"
+        ),
+        Some("licenses") => print!("{}", include_str!("../THIRD_PARTY_LICENSES.txt")),
+        Some("install" | "uninstall") if args.len() <= 2 => install::run(&args)?,
+        Some("highlight") => highlight::serve()?,
+        Some("loader") => print!("{}", include_str!("loader.zsh")),
+        Some("init") if args.get(1).map(String::as_str) == Some("zsh") => shell::init(&config()?)?,
+        Some("stream") if (5..=6).contains(&args.len()) => {
+            println!("{}", prompt::left(args[1] == "0", Path::new(&args[2])));
+            io::stdout().flush()?;
+            let tail = if args[3] == "true" {
+                prompt::git(
+                    args[4] == "true",
+                    args.get(5).map(|s| s.parse()).transpose()?.unwrap_or(500),
+                )
+                .text
+            } else {
+                String::new()
+            };
+            writeln!(io::stdout().lock(), "{tail}").ok();
+        }
+        Some("timings") => {
+            let c = config()?;
+            if c.git_status {
+                let git = prompt::git(c.untracked, c.git_timeout_ms.into());
+                if let Some(t) = git.branch_time {
+                    println!("discovery + HEAD: {:.3} ms", t.as_secs_f64() * 1000.);
+                    println!(
+                        "status + delivery: {:.3} ms",
+                        git.elapsed.saturating_sub(t).as_secs_f64() * 1000.
+                    );
+                }
+                println!(
+                    "Git total: {:.3} ms{}",
+                    git.elapsed.as_secs_f64() * 1000.,
+                    if git.timed_out { " (timeout)" } else { "" }
+                );
+            } else {
+                println!("Git disabled");
+            }
+        }
+        Some("prompt") => {
+            let c = config()?;
+            print!(
+                "{}",
+                prompt::left(args.get(1).is_none_or(|s| s == "0"), &env::current_dir()?)
+            );
+            if c.git_status {
+                print!("{}", prompt::git(c.untracked, c.git_timeout_ms.into()).text)
+            }
+        }
+        _ => return Err("invalid arguments, try rzsh --help".into()),
+    }
+    Ok(())
+}
+
+#[test]
+fn settings() {
+    let config: Config = toml::from_str("modules=['git','key-bindings']").unwrap();
+    assert_eq!(config.modules, vec![Module::Git, Module::KeyBindings]);
+    assert!(toml::from_str::<Config>("modules=['unknown']").is_err());
+    assert!(toml::from_str::<Config>("typo=true").is_err());
+}
