@@ -6,7 +6,6 @@ if [[ -n $1 ]]; then
   render=_zsh_highlight
 else
   _rzsh_bin=$PWD/target/release/rzsh
-  source src/zsh/highlight-start.zsh
   source src/zsh/highlight.zsh
   render=_rzsh_highlight
 fi

@@ -1,20 +1,53 @@
 _rzsh_completion_digest() {
-  local system=/usr/share/zsh/$ZSH_VERSION/functions
+  local -a names sources
+  names=(_git _main_complete _arguments _normal _description _tags _alternative _path_files)
+  local idx=0 i fn dir src rebuild=0 all_sys=1
+  [[ -O $_rzsh_cache ]] || return 0
+  for (( i = 1; i <= $#fpath; ++i )); do
+    if [[ -f "${fpath[i]}/_main_complete" ]]; then
+      idx=$i
+      break
+    fi
+  done
+  (( idx )) || return 0
+  local base="${fpath[idx]}"
+  local system="/usr/share/zsh/$ZSH_VERSION/functions"
+  for fn in "${names[@]}"; do
+    src=""
+    if [[ -f "$base/$fn" ]]; then
+      src="$base/$fn"
+    else
+      for dir in "${fpath[idx,-1]}"; do
+        if [[ -f "$dir/$fn" ]]; then
+          src="$dir/$fn"
+          break
+        fi
+      done
+    fi
+    [[ -n $src ]] || return 0
+    [[ $src == "$system/$fn" ]] || all_sys=0
+    sources+=("$src")
+  done
   local cache="$_rzsh_cache/completion-v2-$ZSH_VERSION.zwc"
-  local -a sources
-  sources=("$system"/{_git,_main_complete,_arguments,_normal,_description,_tags,_alternative,_path_files})
-  local idx=${fpath[(Ie)$system]} src rebuild=0
-  (( idx )) && [[ -O $_rzsh_cache ]] || return 0
+  if (( ! all_sys )); then
+    local key="${(j:\n:)sources}" ch
+    local -i h=5381 k
+    for (( k = 1; k <= $#key; ++k )); do
+      ch=${key[k]}
+      (( h = ((h * 33) + #ch) & 0x7fffffffffffffff ))
+    done
+    local tag=${$(([#16]h))#16#}
+    cache="$_rzsh_cache/completion-v2-$ZSH_VERSION-$tag.zwc"
+  fi
   for src in "${sources[@]}"; do
-    [[ -f $src ]] || return 0
     [[ $cache -nt $src ]] || rebuild=1
   done
   if (( rebuild )); then
     local tmp="$_rzsh_cache/comp-$ZSH_VERSION-$$.zwc"
     zcompile -Uz -M "$tmp" "${sources[@]}" && command mv -f -- "$tmp" "$cache" || return 0
   fi
-  # Insert adjacent to the macOS functions so that earlier overrides still win.
-  [[ -O $cache ]] && fpath[idx]=("$cache" "$system")
+  # Insert adjacent to the system functions so that earlier overrides still win.
+  [[ -O $cache ]] && fpath[idx]=("$cache" "$base")
   return 0
 }
 
@@ -63,7 +96,7 @@ _rzsh_finish_completion() {
 if (( $+functions[compdef] )); then
   _rzsh_register_modules
 elif [[ $_rzsh_parallel == true && -o interactive && -t 0 && -z $ZSH_EXECUTION_STRING &&
-        $ZSH_VERSION == 5.9 && -s "$_rzsh_cache/completions-$HOST-$ZSH_VERSION" ]]; then
+        -s "$_rzsh_cache/completions-$HOST-$ZSH_VERSION" ]]; then
   typeset -g _rzsh_paths="${(j: :)${(@q)fpath}}"
   exec {_rzsh_audit_fd}< <(_rzsh_audit)
   compdef() {

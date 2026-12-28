@@ -3,8 +3,10 @@
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
     fmt::Write as _,
+    fs,
     io::{self, BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
+    os::unix::{fs::PermissionsExt, net::UnixListener},
+    path::{Path, PathBuf},
 };
 
 fn precommand(s: &str) -> Option<&'static str> {
@@ -56,6 +58,13 @@ fn style(key: &str) -> &'static str {
         | "back-quoted-argument-delimiter"
         | "command-substitution-delimiter-unquoted"
         | "command-substitution-delimiter-quoted" => "fg=magenta",
+        "bracket-error" => "fg=red,bold",
+        "bracket-level-1" => "fg=blue,bold",
+        "bracket-level-2" => "fg=green,bold",
+        "bracket-level-3" => "fg=magenta,bold",
+        "bracket-level-4" => "fg=yellow,bold",
+        "bracket-level-5" => "fg=cyan,bold",
+        "cursor-matchingbracket" => "standout",
         _ => "none",
     }
 }
@@ -351,7 +360,75 @@ impl Regions {
         }
     }
 }
-fn paint(buf: &str, fields: &[&str], comments: bool, flags: &str) -> String {
+fn resolve_path<'a>(
+    cwd: &Path,
+    name: &str,
+    mut kind: &'a str,
+    auto_cd: bool,
+    allow_prefix: bool,
+) -> (&'a str, &'static str) {
+    let mut file = "-";
+    if name.is_empty() {
+        return (kind, file);
+    }
+    let full: PathBuf = if Path::new(name).is_absolute() {
+        PathBuf::from(name)
+    } else {
+        cwd.join(name)
+    };
+    if fs::symlink_metadata(&full).is_ok() {
+        file = "path";
+        if kind == "unknown-token"
+            && let Ok(meta) = fs::metadata(&full)
+            && (meta.permissions().mode() & 0o111) != 0
+        {
+            if meta.is_dir() && auto_cd {
+                kind = "autodirectory";
+            } else if !meta.is_dir() && name.contains('/') {
+                kind = "command";
+            }
+        }
+    }
+    if allow_prefix && (file == "-" || kind == "unknown-token") {
+        let (dir, prefix) = match name.rfind('/') {
+            Some(slash) => {
+                let d = &name[..=slash];
+                let dir_path = if Path::new(d).is_absolute() {
+                    PathBuf::from(d)
+                } else {
+                    cwd.join(d)
+                };
+                (dir_path, &name[slash + 1..])
+            }
+            None => (cwd.to_path_buf(), name),
+        };
+        let allow_dot = prefix.starts_with('.');
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name();
+                let Some(s) = fname.to_str() else { continue };
+                if (!allow_dot && s.starts_with('.')) || !s.starts_with(prefix) {
+                    continue;
+                }
+                if file == "-" {
+                    file = "path_prefix";
+                }
+                if kind == "unknown-token"
+                    && let Ok(meta) = fs::metadata(entry.path())
+                    && (meta.is_dir() || (meta.permissions().mode() & 0o111) != 0)
+                {
+                    kind = "path_prefix";
+                }
+                if file != "-" && kind != "unknown-token" {
+                    break;
+                }
+            }
+        }
+    }
+    (kind, file)
+}
+
+fn paint(buf: &str, fields: &[&str], comments: bool, flags: &str, cwd: &Path) -> String {
     let mut out = Regions(String::new(), flags.contains("rcquotes"));
     let mut pos = 0;
     let mut command = true;
@@ -365,14 +442,27 @@ fn paint(buf: &str, fields: &[&str], comments: bool, flags: &str) -> String {
     let mut redirected = false;
     let mut skip = false;
     let glob = flags.contains("glob");
+    let auto_cd = flags.contains("autocd");
+    let finish = flags.contains("finish");
+    let nested = flags.contains("nested");
     let mut globbing = glob;
     let mut repeat_count = false;
     let mut repeat_body = false;
     let mut conditional = 0usize;
     let mut options = true;
     let chars: Vec<_> = buf.chars().collect();
-    for token in fields.as_chunks::<3>().0 {
-        let (s, kind, path) = (token[0], token[1], token[2]);
+    let chunks = fields.as_chunks::<3>().0;
+    for (idx, token) in chunks.iter().enumerate() {
+        let s = token[0];
+        let (kind, path) = if let Some(raw_name) = token[2].strip_prefix('?') {
+            let allow_prefix = idx + 1 == chunks.len()
+                && buf.ends_with(s)
+                && !finish
+                && (raw_name.contains('/') || nested);
+            resolve_path(cwd, raw_name, token[1], auto_cd, allow_prefix)
+        } else {
+            (token[1], token[2])
+        };
         while pos < chars.len() {
             if chars[pos..].starts_with(&['\\', '\n']) {
                 pos += 2;
@@ -740,7 +830,135 @@ fn paint(buf: &str, fields: &[&str], comments: bool, flags: &str) -> String {
             command = true;
         }
     }
+    if flags.contains("brackets") {
+        let cursor = flags
+            .split(',')
+            .find_map(|part| part.strip_prefix("cursor:"))
+            .and_then(|n| n.parse::<usize>().ok());
+        let levels = flags
+            .split(',')
+            .find_map(|part| part.strip_prefix("levels:"))
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(5);
+        brackets(&chars, comments, cursor, levels, &mut out);
+    }
     out.0
+}
+
+fn brackets(
+    chars: &[char],
+    comments: bool,
+    cursor: Option<usize>,
+    max_levels: usize,
+    out: &mut Regions,
+) {
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut dquote_returns: Vec<usize> = Vec::new();
+    let mut in_dquote = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_dquote {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_dquote = false;
+                i += 1;
+                continue;
+            }
+            if c == '$' && chars.get(i + 1) == Some(&'(') {
+                dquote_returns.push(stack.len());
+                stack.push(('(', i + 1));
+                in_dquote = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\\' {
+            i += 2;
+            continue;
+        }
+        if comments && c == '#' && (i == 0 || chars[i - 1].is_whitespace()) {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '\'' {
+            i += 1;
+            while i < chars.len() && chars[i] != '\'' {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '$' && chars.get(i + 1) == Some(&'\'') {
+            i += 2;
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i += 2;
+                } else if chars[i] == '\'' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if c == '"' {
+            in_dquote = true;
+            i += 1;
+            continue;
+        }
+        match c {
+            '(' | '[' | '{' => stack.push((c, i)),
+            ')' | ']' | '}' => {
+                let want = match c {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if let Some((open, open_pos)) = stack.pop() {
+                    if open == want {
+                        let level = format!("bracket-level-{}", (stack.len() % max_levels) + 1);
+                        out.add(open_pos, open_pos + 1, &level);
+                        out.add(i, i + 1, &level);
+                        pairs.push((open_pos, i));
+                    } else {
+                        out.add(open_pos, open_pos + 1, "bracket-error");
+                        out.add(i, i + 1, "bracket-error");
+                    }
+                    if dquote_returns.last() == Some(&stack.len()) {
+                        dquote_returns.pop();
+                        in_dquote = true;
+                    }
+                } else {
+                    out.add(i, i + 1, "bracket-error");
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    for (_, open_pos) in stack {
+        out.add(open_pos, open_pos + 1, "bracket-error");
+    }
+    if let Some(cur) = cursor {
+        for &(open, close) in &pairs {
+            if cur == open {
+                out.add(close, close + 1, "cursor-matchingbracket");
+            } else if cur == close {
+                out.add(open, open + 1, "cursor-matchingbracket");
+            }
+        }
+    }
 }
 
 // One private connection per editor. Never pass unexecuted input in argv.
@@ -778,11 +996,11 @@ pub fn serve() -> io::Result<()> {
         else {
             return Ok(());
         };
-        if n > 10000 {
+        if n > 1_000_000 {
             return Ok(());
         }
         data.clear();
-        for _ in 0..3 * n + 3 {
+        for _ in 0..3 * n + 4 {
             if client.read_until(0, &mut data)? == 0 {
                 return Ok(());
             }
@@ -797,8 +1015,60 @@ pub fn serve() -> io::Result<()> {
             r.substitution(0, &f[0].chars().collect::<Vec<_>>(), 0, true, true);
             r.0
         } else {
-            paint(f[0], &f[3..], f[1] == "on", f[2])
+            paint(f[0], &f[4..], f[1] == "on", f[2], Path::new(f[3]))
         };
         writeln!(client.get_mut(), "{line}")?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_brackets(input: &str, comments: bool, cursor: Option<usize>, levels: usize) -> String {
+        let chars: Vec<char> = input.chars().collect();
+        let mut out = Regions::default();
+        brackets(&chars, comments, cursor, levels, &mut out);
+        out.0
+    }
+
+    #[test]
+    fn nested_and_cursor_brackets() {
+        let out = run_brackets("echo (a [b {c}])", false, Some(5), 5);
+        assert!(out.contains("5 6 bracket-level-1 fg=blue,bold"));
+        assert!(out.contains("15 16 bracket-level-1 fg=blue,bold"));
+        assert!(out.contains("8 9 bracket-level-2 fg=green,bold"));
+        assert!(out.contains("14 15 bracket-level-2 fg=green,bold"));
+        assert!(out.contains("11 12 bracket-level-3 fg=magenta,bold"));
+        assert!(out.contains("13 14 bracket-level-3 fg=magenta,bold"));
+        assert!(out.contains("15 16 cursor-matchingbracket standout"));
+
+        let cycle = run_brackets("((()))", false, None, 2);
+        assert!(cycle.contains("2 3 bracket-level-1 fg=blue,bold"));
+        assert!(cycle.contains("1 2 bracket-level-2 fg=green,bold"));
+        assert!(cycle.contains("0 1 bracket-level-1 fg=blue,bold"));
+    }
+
+    #[test]
+    fn quotes_escapes_comments_and_errors() {
+        assert_eq!(run_brackets(r"echo '(' '[' ']' \(", false, None, 5), "");
+        assert_eq!(run_brackets("echo \"(x)\" # (comment", true, None, 5), "");
+        let crossed = run_brackets("([)]", false, None, 5);
+        assert!(crossed.contains("0 1 bracket-error fg=red,bold"));
+        assert!(crossed.contains("1 2 bracket-error fg=red,bold"));
+        assert!(crossed.contains("2 3 bracket-error fg=red,bold"));
+        assert!(crossed.contains("3 4 bracket-error fg=red,bold"));
+        assert!(!crossed.contains("bracket-level-"));
+
+        let err = run_brackets("echo ( [ )", false, None, 5);
+        assert!(err.contains("9 10 bracket-error fg=red,bold"));
+        assert!(err.contains("5 6 bracket-error fg=red,bold"));
+        assert!(err.contains("7 8 bracket-error fg=red,bold"));
+
+        let sub = run_brackets("echo \"$(foo (bar))\"", false, None, 5);
+        assert!(sub.contains("7 8 bracket-level-1 fg=blue,bold"));
+        assert!(sub.contains("17 18 bracket-level-1 fg=blue,bold"));
+        assert!(sub.contains("12 13 bracket-level-2 fg=green,bold"));
+        assert!(sub.contains("16 17 bracket-level-2 fg=green,bold"));
     }
 }

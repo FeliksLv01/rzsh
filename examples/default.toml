@@ -8,3 +8,7 @@ git_timeout_ms = 500
 
 # Set false if another script reads _comps during shell initialization.
 parallel_completion = true
+
+# Syntax highlighting options. Set highlight_max_len = 0 for unlimited length.
+highlight_brackets = true
+highlight_max_len = 4096

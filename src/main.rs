@@ -1,4 +1,5 @@
 mod aliases;
+mod git;
 mod highlight;
 mod install;
 mod prompt;
@@ -30,6 +31,8 @@ struct Config {
     git_timeout_ms: u32,
     git_status: bool,
     untracked: bool,
+    highlight_brackets: bool,
+    highlight_max_len: usize,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -39,6 +42,8 @@ impl Default for Config {
             git_timeout_ms: 500,
             git_status: true,
             untracked: true,
+            highlight_brackets: true,
+            highlight_max_len: 4096,
         }
     }
 }
@@ -72,6 +77,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         Some("licenses") => print!("{}", include_str!("../THIRD_PARTY_LICENSES.txt")),
         Some("install" | "uninstall") if args.len() <= 2 => install::run(&args)?,
+        Some("git") if args.len() >= 2 => {
+            let code = git::run(&args[1..])?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Some("highlight") => highlight::serve()?,
         Some("loader") => print!("{}", include_str!("loader.zsh")),
         Some("init") if args.get(1).map(String::as_str) == Some("zsh") => shell::init(&config()?)?,
@@ -126,8 +137,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn settings() {
-    let config: Config = toml::from_str("modules=['git','key-bindings']").unwrap();
+    let config: Config = toml::from_str(
+        "modules=['git','key-bindings']\nhighlight_brackets=false\nhighlight_max_len=8192",
+    )
+    .unwrap();
     assert_eq!(config.modules, vec![Module::Git, Module::KeyBindings]);
+    assert!(!config.highlight_brackets);
+    assert_eq!(config.highlight_max_len, 8192);
     assert!(toml::from_str::<Config>("modules=['unknown']").is_err());
     assert!(toml::from_str::<Config>("typo=true").is_err());
 }

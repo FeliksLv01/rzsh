@@ -31,9 +31,14 @@ parallel_completion = true
 
 ## 语法高亮
 
-高亮依据 [zsh-syntax-highlighting 0.8.0 的 main 规则](https://github.com/zsh-users/zsh-syntax-highlighting/blob/0.8.0/highlighters/main/main-highlighter.zsh) 移植。Zsh 负责分词、查询当前会话和应用高亮区间。Rust 负责命令位置、引号、替换、重定向和样式判断。
+高亮依据 [zsh-syntax-highlighting 0.8.0 的 main 规则](https://github.com/zsh-users/zsh-syntax-highlighting/blob/0.8.0/highlighters/main/main-highlighter.zsh) 移植，并内置 `brackets` 括号匹配高亮（支持按 `ZSH_HIGHLIGHT_STYLES[bracket-level-*]` 循环配色、错误标红与光标配对高亮，且有意忽略字符串字面量内的括号）。Zsh 负责分词、查询当前会话和应用高亮区间。Rust 负责命令位置、引号、替换、重定向、括号匹配和样式判断。
 
-启用高亮后，每个交互式终端会在初始化时异步启动一个 Rust 进程，通过私有 Unix socket 复用连接。输入不会作为命令行参数传递或写入日志。进程就绪前可以正常输入，连接完成后会重新着色。超过 4096 字符的输入跳过高亮。外部 zsh-syntax-highlighting 已加载时，内置钩子会让出重绘。项目未实现上游其他高亮器和全部样式选项。
+```toml
+highlight_brackets = true
+highlight_max_len = 4096
+```
+
+启用高亮后，每个交互式终端会在初始化时异步启动一个 Rust 进程，通过私有 Unix socket 复用连接。输入不会作为命令行参数传递或写入日志。进程就绪前可以正常输入，连接完成后会重新着色。超过 `highlight_max_len` 字符（默认 4096，设为 `0` 关闭字符数限制，单次请求仍有 100 万个词元的保护上限）的输入跳过高亮。外部 zsh-syntax-highlighting 已加载时，内置钩子会让出重绘。项目未实现上游其他高亮器（如 pattern/cursor/root）和全部样式选项。
 
 ## 文件位置
 

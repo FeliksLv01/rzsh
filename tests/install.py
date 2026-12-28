@@ -18,6 +18,17 @@ with tempfile.TemporaryDirectory(prefix='rzsh install ') as tmp:
     run(exe,'install','minimal')
     assert 'local edit' in cfg.read_text() and rc.read_text().count('>>> rzsh')==1
     run('/bin/zsh','-dic','[[ $aliases[gst] == "git status" && $TEST == 1 && $+functions[_rzsh_highlight] == 1 ]]')
+    run('/bin/zsh','-dic',"""
+        [[ $widgets[zle-line-finish] == user:azhw:zle-line-finish &&
+           $widgets[zle-line-pre-redraw] == user:azhw:zle-line-pre-redraw ]] || exit 1
+        typeset -a region_highlight
+        BUFFER='echo (x)' CURSOR=5
+        _rzsh_highlight
+        [[ $region_highlight[-1] == '7 8 standout memo=rzsh' ]] || exit 1
+        WIDGET=zle-line-finish
+        _rzsh_highlight
+        [[ $region_highlight[-1] == '7 8 fg=blue,bold memo=rzsh' ]]
+    """)
     pid,fd=pty.fork()
     if not pid:
         os.chdir(root)

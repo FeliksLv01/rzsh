@@ -1,3 +1,5 @@
 modules = ["git", "completion", "directories", "history", "key-bindings", "shell", "highlighting"]
 git_status = true
 untracked = true
+highlight_brackets = true
+highlight_max_len = 4096

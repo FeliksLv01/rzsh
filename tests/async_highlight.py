@@ -19,7 +19,6 @@ exec "$REAL_BIN" "$@"
 ''')
     stub.chmod(0o700)
     (home/'.zshrc').write_text('''_rzsh_bin=$HOME/delayed
-source src/zsh/highlight-start.zsh
 source src/zsh/highlight.zsh
 PS1='ready> '
 ''')

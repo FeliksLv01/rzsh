@@ -1,3 +1,46 @@
+# Use the shell's tokenizer and command tables, as in upstream main.
+# Spawn without waiting for the Rust listener. ZLE completes the handshake
+# once the child has written its socket address, even on an idle prompt.
+_rzsh_spawn_highlighter() {
+  [[ -z $_rzsh_hello && -z $_rzsh_socket ]] || return 0
+  zmodload zsh/net/socket || return 1
+  exec {_rzsh_hello}< <(exec "$_rzsh_bin" highlight 2>/dev/null)
+}
+_rzsh_connect() {
+  [[ -z $_rzsh_socket ]] || return 0
+  local sock REPLY
+  _rzsh_spawn_highlighter || return 1
+  {
+    IFS= read -rt 1 -u $_rzsh_hello sock || return 1
+    zsocket "$sock" 2>/dev/null || return 1
+    typeset -g _rzsh_socket=$REPLY
+  } always {
+    exec {_rzsh_hello}<&-
+    unset _rzsh_hello
+  }
+}
+_rzsh_highlighter_ready() {
+  zle -F "$1" 2>/dev/null
+  [[ $1 == $_rzsh_hello ]] || return 0
+  if _rzsh_connect; then
+    if (( $+functions[_zsh_highlight] )); then
+      exec {_rzsh_socket}>&-
+      unset _rzsh_socket
+    elif [[ -n $BUFFER ]]; then
+      _rzsh_highlight
+      zle -R
+    fi
+  fi
+  return 0
+}
+if [[ -o interactive && -o zle && -t 0 && -z $ZSH_EXECUTION_STRING &&
+      -z $_rzsh_socket && -z $_rzsh_hello ]] && (( ! $+functions[_zsh_highlight] )); then
+  zle -N _rzsh_highlighter_ready
+  if _rzsh_spawn_highlighter; then
+    zle -Fw "$_rzsh_hello" _rzsh_highlighter_ready || _rzsh_connect
+  fi
+fi
+
 # Upstream removes one escape layer per backtick and translates offsets back.
 _rzsh_backtick() {
   local text=$1 unescaped='' char
@@ -25,9 +68,21 @@ _rzsh_paint() {
   local flags=
   [[ -o rcquotes ]] && flags+=rcquotes
   [[ $glob == on ]] && flags+=glob
+  [[ $auto == on ]] && flags+=autocd
   [[ -o multios && ! ( $depth -gt 0 && $input == '<'* ) ]] && flags+=multi
   [[ -o ignorebraces || -o ignoreclosebraces ]] && flags+=literal
-  local equals_opt=$options[equals] idx=0 dir
+  [[ $WIDGET == zle-line-finish ]] && flags+=finish
+  (( depth > 0 )) && flags+=nested
+  if (( ! depth )) && [[ $_rzsh_highlight_brackets == true ]]; then
+    local -i levels=0
+    while (( $+ZSH_HIGHLIGHT_STYLES[bracket-level-$((levels+1))] )); do
+      (( ++levels ))
+    done
+    flags+=,brackets
+    (( levels )) && flags+=",levels:$levels"
+    [[ $WIDGET != zle-line-finish ]] && flags+=",cursor:$(( $#PREBUFFER + CURSOR ))"
+  fi
+  local equals_opt=$options[equals] dir
   emulate -L zsh
   setopt extendedglob
   local -a tokens facts expansion seen values
@@ -40,7 +95,6 @@ _rzsh_paint() {
   fi
   [[ $4 == arithmetic-inner ]] && comments=arithmetic
   for word in "${tokens[@]}"; do
-    (( ++idx ))
     name=${(Q)word}
     kind=unknown-token file=- param=''
     # Limit indirect lookups to simple identifiers. Never evaluate subscripts.
@@ -116,28 +170,14 @@ _rzsh_paint() {
     if [[ $word == '='?* && $word != '=('* && $equals_opt == on ]]; then
       if (( $+commands[${word[2,-1]}] )); then file=path; else file=unknown-token; fi
     elif [[ -z $param && $word == *'$'* && $word != *'\$'* ]]; then :
-    elif [[ -n $name && ( -e $name || -L $name ) ]]; then
-      file=path
-      if [[ $kind == unknown-token && -x $name ]]; then
-        if [[ -d $name && $auto == on ]]; then kind=autodirectory
-        elif [[ ! -d $name && $name == */* ]]; then kind=command
-        fi
-      fi
-    fi
-    if [[ -n $name && $idx == $#tokens && $input == *"$word" && $WIDGET != zle-line-finish && ( $name == */* || $depth -gt 0 ) ]]; then
-      local -a matches
-      matches=("$name"*(NY1))
-      (( $#matches )) && [[ $file == - ]] && file=path_prefix
-      if [[ $kind == unknown-token ]]; then
-        matches=("$name"*(N-*,N-/))
-        (( $#matches )) && kind=path_prefix
-      fi
+    elif [[ -n $name ]]; then
+      file="?$name"
     fi
     kind=${kind//$'\0'/}
     facts+=("$word" "$kind" "$file")
   done
   [[ -n $_rzsh_socket ]] || _rzsh_connect || return 1
-  if ! print -rN -u $_rzsh_socket -- $#tokens "$input" "$comments" "$flags" "${facts[@]}" ||
+  if ! print -rN -u $_rzsh_socket -- $#tokens "$input" "$comments" "$flags" "$PWD" "${facts[@]}" ||
      ! IFS= read -rt 0.15 -u $_rzsh_socket result; then
     exec {_rzsh_socket}>&-
     unset _rzsh_socket
@@ -199,13 +239,15 @@ _rzsh_region() {
 _rzsh_highlight() {
   (( $+functions[_zsh_highlight] )) && return 0
   region_highlight=("${(@)region_highlight:#* memo=rzsh}")
-  if (( $#BUFFER && $#PREBUFFER + $#BUFFER <= 4096 && ! PENDING )) && [[ $PREBUFFER$BUFFER != *$'\0'* ]]; then
+  local max=${_rzsh_highlight_max_len:-4096}
+  if (( $#BUFFER && (! max || $#PREBUFFER + $#BUFFER <= max) && ! PENDING )) && [[ $PREBUFFER$BUFFER != *$'\0'* ]]; then
     # A key can arrive before the worker. Let the ready widget redraw it.
     [[ -z $_rzsh_hello ]] && _rzsh_paint
   fi
   return 0
 }
 zmodload zsh/parameter
+[[ -o interactive ]] && zmodload zsh/zle
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-pre-redraw _rzsh_highlight
 add-zle-hook-widget line-finish _rzsh_highlight

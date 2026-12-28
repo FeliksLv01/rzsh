@@ -14,6 +14,15 @@ source "$HOME/.local/share/rzsh/loader.zsh"
 "#;
 const LEGACY: &str = "# rzsh\nsource \"$HOME/.local/share/rzsh/loader.zsh\"\n";
 
+fn zsh_bin() -> &'static str {
+    for candidate in ["/bin/zsh", "/usr/bin/zsh"] {
+        if Path::new(candidate).is_file() {
+            return candidate;
+        }
+    }
+    "zsh"
+}
+
 fn stage(path: &Path, data: &[u8], mode: u32) -> Result<NamedTempFile> {
     let dir = path.parent().ok_or("invalid path")?;
     fs::create_dir_all(dir)?;
@@ -109,7 +118,7 @@ pub fn run(args: &[String]) -> Result<()> {
             .map(|m| m.permissions().mode() & 0o777)
             .unwrap_or(0o600);
         let file = stage(&rc, new.as_bytes(), mode)?;
-        if !Command::new("/bin/zsh")
+        if !Command::new(zsh_bin())
             .arg("-dfn")
             .arg(file.path())
             .status()?
