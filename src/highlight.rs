@@ -984,16 +984,44 @@ pub fn serve() -> io::Result<()> {
     drop(listener);
     drop(dir);
     let mut client = BufReader::new(stream);
+    let mut history = crate::suggest::History::default();
     let mut data = Vec::new();
     loop {
         data.clear();
         if client.read_until(0, &mut data)? == 0 {
             return Ok(());
         }
-        let Ok(n) = String::from_utf8_lossy(&data)
-            .trim_end_matches('\0')
-            .parse::<usize>()
-        else {
+        let header = String::from_utf8_lossy(&data);
+        let tag = header.trim_end_matches('\0');
+        if tag == "S" {
+            data.clear();
+            for _ in 0..2 {
+                if client.read_until(0, &mut data)? == 0 {
+                    return Ok(());
+                }
+            }
+            let text = String::from_utf8_lossy(&data);
+            let mut parts = text.split('\0');
+            let histfile = parts.next().unwrap_or("");
+            let prefix = parts.next().unwrap_or("");
+            let suggestion = history.suggest(Path::new(histfile), prefix).unwrap_or("");
+            writeln!(client.get_mut(), "{suggestion}")?;
+            continue;
+        }
+        if tag == "A" {
+            data.clear();
+            if client.read_until(0, &mut data)? == 0 {
+                return Ok(());
+            }
+            let cmd = String::from_utf8_lossy(&data);
+            history.push(cmd.trim_end_matches('\0'));
+            continue;
+        }
+        if tag == "C" {
+            history.clear();
+            continue;
+        }
+        let Ok(n) = tag.parse::<usize>() else {
             return Ok(());
         };
         if n > 1_000_000 {

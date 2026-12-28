@@ -1,6 +1,6 @@
 # rzsh
 
-一个用 Rust 写的 Zsh 提示符，沿用 Oh My Zsh 的 robbyrussell 外观。自带 Git 状态、常用别名、Tab 补全和语法高亮。
+一个用 Rust 写的 Zsh 提示符，沿用 Oh My Zsh 的 robbyrussell 外观。自带 Git 状态、常用别名、Tab 补全、语法高亮和历史自动建议。
 
 ## 安装
 
@@ -14,15 +14,16 @@ curl -fsSL https://raw.githubusercontent.com/FeliksLv01/rzsh/main/install.sh | s
 
 安装脚本会备份并更新 `~/.zshrc`。如果已启用 Oh My Zsh 或 Starship，请先停用它的初始化行，避免同时加载两个提示符。
 
-## 更新和卸载
+## 常用命令
 
-更新时重新执行安装命令，已有配置会保留。卸载时运行
+| 命令 | 用途 |
+| --- | --- |
+| `rzsh upgrade` | 升级到最新正式版，保留现有配置 |
+| `rzsh upgrade --check` | 只检查更新 |
+| `rzsh doctor` | 检查配置、插件冲突、缓存权限和 Git 耗时 |
+| `rzsh uninstall` | 卸载并保留配置，加 `--purge` 可同时删除配置 |
 
-```sh
-rzsh uninstall
-```
-
-如需同时删除 `~/.config/rzsh.toml`，改用 `rzsh uninstall --purge`。
+v0.1.2 及更早版本请先重新执行一次安装命令。升级后新开终端生效。若要启用历史建议，请在已有配置的 `modules` 中加入 `"autosuggestions"`。
 
 ## 可选配置
 

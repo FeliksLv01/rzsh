@@ -1,5 +1,6 @@
-modules = ["git", "completion", "directories", "history", "key-bindings", "shell", "highlighting"]
+modules = ["git", "completion", "directories", "history", "key-bindings", "shell", "highlighting", "autosuggestions"]
 git_status = true
 untracked = true
 highlight_brackets = true
 highlight_max_len = 4096
+autosuggest_style = "fg=8"

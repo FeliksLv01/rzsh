@@ -23,7 +23,7 @@ _rzsh_highlighter_ready() {
   zle -F "$1" 2>/dev/null
   [[ $1 == $_rzsh_hello ]] || return 0
   if _rzsh_connect; then
-    if (( $+functions[_zsh_highlight] )); then
+    if (( $+functions[_zsh_highlight] )) && [[ ${_rzsh_suggest_on:-false} != true ]]; then
       exec {_rzsh_socket}>&-
       unset _rzsh_socket
     elif [[ -n $BUFFER ]]; then
@@ -34,7 +34,9 @@ _rzsh_highlighter_ready() {
   return 0
 }
 if [[ -o interactive && -o zle && -t 0 && -z $ZSH_EXECUTION_STRING &&
-      -z $_rzsh_socket && -z $_rzsh_hello ]] && (( ! $+functions[_zsh_highlight] )); then
+      -z ${_rzsh_socket-} && -z ${_rzsh_hello-} ]] &&
+   ( [[ ${_rzsh_highlight_on:-true} != false ]] && (( ! $+functions[_zsh_highlight] )) ||
+     [[ ${_rzsh_suggest_on:-false} == true ]] && (( ! $+functions[_zsh_autosuggest_start] )) ); then
   zle -N _rzsh_highlighter_ready
   if _rzsh_spawn_highlighter; then
     zle -Fw "$_rzsh_hello" _rzsh_highlighter_ready || _rzsh_connect
@@ -236,14 +238,76 @@ _rzsh_region() {
   esac
   region_highlight+=("$1 $2 ${ZSH_HIGHLIGHT_STYLES[$3]:-${ZSH_HIGHLIGHT_STYLES[$fallback]:-$4}} memo=rzsh")
 }
-_rzsh_highlight() {
-  (( $+functions[_zsh_highlight] )) && return 0
-  region_highlight=("${(@)region_highlight:#* memo=rzsh}")
-  local max=${_rzsh_highlight_max_len:-4096}
-  if (( $#BUFFER && (! max || $#PREBUFFER + $#BUFFER <= max) && ! PENDING )) && [[ $PREBUFFER$BUFFER != *$'\0'* ]]; then
-    # A key can arrive before the worker. Let the ready widget redraw it.
-    [[ -z $_rzsh_hello ]] && _rzsh_paint
+_rzsh_suggest_clear() {
+  POSTDISPLAY=''
+  region_highlight=("${(@)region_highlight:#* memo=rzsh-suggest}")
+}
+_rzsh_suggest() {
+  [[ ${_rzsh_suggest_on:-false} == true ]] || return 0
+  (( $+functions[_zsh_autosuggest_start] )) && return 0
+  _rzsh_suggest_clear
+  if [[ -z $BUFFER || -n $PREBUFFER || $CURSOR -ne $#BUFFER || $REGION_ACTIVE -ne 0 || $PENDING -ne 0 || $WIDGET == zle-line-finish ]] ||
+     [[ $BUFFER == *$'\n'* || $BUFFER == *$'\0'* ]]; then
+    return 0
   fi
+  [[ -z $_rzsh_hello ]] || return 0
+  [[ -n $_rzsh_socket ]] || _rzsh_connect || return 0
+  local suggestion=''
+  if ! print -rN -u $_rzsh_socket -- S "${HISTFILE:-$HOME/.zsh_history}" "$BUFFER" ||
+     ! IFS= read -rt 0.05 -u $_rzsh_socket suggestion; then
+    exec {_rzsh_socket}>&-
+    unset _rzsh_socket
+    return 0
+  fi
+  if [[ -n $suggestion ]]; then
+    POSTDISPLAY=$suggestion
+    region_highlight+=("$#BUFFER $(( $#BUFFER + $#POSTDISPLAY )) ${_rzsh_suggest_style:-fg=8} memo=rzsh-suggest")
+  fi
+}
+_rzsh_suggest_accept_all() {
+  if [[ -n $POSTDISPLAY && $CURSOR -eq $#BUFFER ]]; then
+    BUFFER+=$POSTDISPLAY
+    CURSOR=$#BUFFER
+    _rzsh_suggest_clear
+    return 0
+  fi
+  zle ".$WIDGET"
+}
+_rzsh_suggest_accept_word() {
+  if [[ -n $POSTDISPLAY && $CURSOR -eq $#BUFFER ]]; then
+    emulate -L zsh
+    setopt extendedglob
+    local match
+    if [[ $POSTDISPLAY == (#b)([[:space:]]#[^[:space:]]#)* ]]; then
+      match=$match[1]
+    else
+      match=$POSTDISPLAY
+    fi
+    BUFFER+=$match
+    CURSOR=$#BUFFER
+    POSTDISPLAY=${POSTDISPLAY#"$match"}
+    region_highlight=("${(@)region_highlight:#* memo=rzsh-suggest}")
+    if [[ -n $POSTDISPLAY ]]; then
+      region_highlight+=("$#BUFFER $(( $#BUFFER + $#POSTDISPLAY )) ${_rzsh_suggest_style:-fg=8} memo=rzsh-suggest")
+    fi
+    return 0
+  fi
+  zle ".$WIDGET"
+}
+_rzsh_suggest_record() {
+  [[ ${_rzsh_suggest_on:-false} == true && -n ${_rzsh_socket-} && -n ${1-} && $1 != *$'\0'* ]] || return 0
+  print -rN -u $_rzsh_socket -- A "$1" 2>/dev/null || true
+}
+_rzsh_highlight() {
+  if [[ ${_rzsh_highlight_on:-true} != false ]] && (( ! $+functions[_zsh_highlight] )); then
+    region_highlight=("${(@)region_highlight:#* memo=rzsh}")
+    local max=${_rzsh_highlight_max_len:-4096}
+    if (( $#BUFFER && (! max || $#PREBUFFER + $#BUFFER <= max) && ! PENDING )) && [[ $PREBUFFER$BUFFER != *$'\0'* ]]; then
+      # A key can arrive before the worker. Let the ready widget redraw it.
+      [[ -z ${_rzsh_hello-} ]] && _rzsh_paint
+    fi
+  fi
+  _rzsh_suggest
   return 0
 }
 zmodload zsh/parameter
@@ -251,3 +315,11 @@ zmodload zsh/parameter
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-pre-redraw _rzsh_highlight
 add-zle-hook-widget line-finish _rzsh_highlight
+if [[ ${_rzsh_suggest_on:-false} == true ]] && (( ! $+functions[_zsh_autosuggest_start] )); then
+  zle -N forward-char _rzsh_suggest_accept_all
+  zle -N end-of-line _rzsh_suggest_accept_all
+  zle -N vi-end-of-line _rzsh_suggest_accept_all
+  zle -N forward-word _rzsh_suggest_accept_word
+  autoload -Uz add-zsh-hook
+  add-zsh-hook preexec _rzsh_suggest_record
+fi

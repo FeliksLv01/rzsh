@@ -12,7 +12,8 @@
 | history | 共享历史、去重和历史查询 |
 | key-bindings | Emacs 编辑模式、方向键和快捷键 |
 | shell | 交互注释、粘贴处理和 mkcd |
-| highlighting | Rust 语法高亮，随交互式终端异步启动 |
+| highlighting | Rust 语法高亮（含括号匹配），随交互式终端异步启动 |
+| autosuggestions | Rust 历史自动建议，复用同一常驻进程与 socket |
 
 `modules = []` 只保留提示符。项目实现 robbyrussell 外观和上述模块，不加载其他 OMZ 主题或插件。
 
@@ -36,7 +37,10 @@ parallel_completion = true
 ```toml
 highlight_brackets = true
 highlight_max_len = 4096
+autosuggest_style = "fg=8"
 ```
+
+启用 `autosuggestions` 后，会复用同一个常驻 Rust 进程与 Unix socket，在内存中缓存 `$HISTFILE`（文件变更时自动重载，兼容 `EXTENDED_HISTORY` 与 UTF-8 metafied 历史记录）并同步当前会话新执行的命令。按 `→` / `End` / `Ctrl+E` 采纳整条建议，按 `Alt+F` / `Ctrl+→` 逐词采纳；若已加载外部 `zsh-autosuggestions` 会自动让出。运行 `rzsh doctor` 可一键检查配置、`.zshrc` 冲突、缓存权限与 Git 耗时。
 
 启用高亮后，每个交互式终端会在初始化时异步启动一个 Rust 进程，通过私有 Unix socket 复用连接。输入不会作为命令行参数传递或写入日志。进程就绪前可以正常输入，连接完成后会重新着色。超过 `highlight_max_len` 字符（默认 4096，设为 `0` 关闭字符数限制，单次请求仍有 100 万个词元的保护上限）的输入跳过高亮。外部 zsh-syntax-highlighting 已加载时，内置钩子会让出重绘。项目未实现上游其他高亮器（如 pattern/cursor/root）和全部样式选项。
 
@@ -51,6 +55,10 @@ highlight_max_len = 4096
 
 支持 `XDG_CONFIG_HOME` 和 `XDG_CACHE_HOME`。安装器使用导出的 `ZDOTDIR` 定位 `.zshrc`。可用 `RZSH_CONFIG` 临时指定其他配置文件。安装脚本会校验发行包的 SHA-256。通用二进制使用 ad hoc 签名，未做 Apple 公证。
 
+## 更新
+
+`rzsh upgrade --check` 只检查新版本。`rzsh upgrade` 通过 [self_update](https://github.com/jaemk/self_update) 读取 GitHub 最新正式版的 `rzsh.json`，无需登录。升级时先在临时目录下载 macOS 通用二进制，校验 SHA-256 和版本号，再由新版本的安装器更新二进制和加载脚本。现有配置会保留。日常启动终端时不会联网检查更新。
+
 ## 从源码构建
 
 ```sh
@@ -64,3 +72,5 @@ cargo build --release --locked
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./scripts/build.sh
 ```
+
+发布时将 `target/dist/` 中的通用二进制、SHA-256 校验文件和 `rzsh.json` 一同上传到对应的正式版。同步更新 `install.sh` 中的版本与校验值。

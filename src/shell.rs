@@ -203,6 +203,7 @@ fn history(out: &mut impl Write) -> io::Result<()> {
     [[ "$REPLY" = [yY] ]] || return 0
     print -nu2 >| "$HISTFILE"
     fc -p "$HISTFILE"
+    [[ -n ${{_rzsh_socket-}} ]] && print -rN -u $_rzsh_socket -- C 2>/dev/null || true
     print -u2 History file deleted.
   elif (( $# == 0 )); then
     builtin fc "${{stamp[@]}}" -l 1
@@ -315,18 +316,25 @@ pub fn init(c: &Config) -> io::Result<()> {
     use Module::*;
     let mut out = io::BufWriter::new(io::stdout().lock());
     let bin = quote(&env::current_exe()?.to_string_lossy());
+    let has = |m| c.modules.contains(&m);
     writeln!(
         out,
-        "typeset -g _rzsh_bin={bin} _rzsh_git={} _rzsh_untracked={} _rzsh_timeout={} _rzsh_highlight_brackets={} _rzsh_highlight_max_len={}",
-        c.git_status, c.untracked, c.git_timeout_ms, c.highlight_brackets, c.highlight_max_len
+        "typeset -g _rzsh_bin={bin} _rzsh_git={} _rzsh_untracked={} _rzsh_timeout={} _rzsh_highlight_on={} _rzsh_highlight_brackets={} _rzsh_highlight_max_len={} _rzsh_suggest_on={} _rzsh_suggest_style={}",
+        c.git_status,
+        c.untracked,
+        c.git_timeout_ms,
+        has(Highlighting),
+        c.highlight_brackets,
+        c.highlight_max_len,
+        has(Autosuggestions),
+        quote(&c.autosuggest_style)
     )?;
     writeln!(out, "{}", include_str!("init.zsh"))?;
-    let has = |m| c.modules.contains(&m);
     // Install line-finish before add-zle-hook-widget wraps it.
     if has(KeyBindings) {
         keys(&mut out)?;
     }
-    if has(Highlighting) {
+    if has(Highlighting) || has(Autosuggestions) {
         writeln!(out, "{}", include_str!("zsh/highlight.zsh"))?;
     }
     if has(Completion) || has(Git) || has(Directories) {

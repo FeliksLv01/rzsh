@@ -1,9 +1,12 @@
 mod aliases;
+mod doctor;
 mod git;
 mod highlight;
 mod install;
 mod prompt;
 mod shell;
+mod suggest;
+mod upgrade;
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -21,11 +24,12 @@ enum Module {
     Shell,
     Git,
     Highlighting,
+    Autosuggestions,
 }
 
 #[derive(Deserialize, Debug)]
 #[serde(default, deny_unknown_fields)]
-struct Config {
+pub(crate) struct Config {
     modules: Vec<Module>,
     parallel_completion: bool,
     git_timeout_ms: u32,
@@ -33,6 +37,7 @@ struct Config {
     untracked: bool,
     highlight_brackets: bool,
     highlight_max_len: usize,
+    autosuggest_style: String,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -44,6 +49,7 @@ impl Default for Config {
             untracked: true,
             highlight_brackets: true,
             highlight_max_len: 4096,
+            autosuggest_style: "fg=8".to_string(),
         }
     }
 }
@@ -73,10 +79,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("--version" | "-V") => println!("rzsh {}", env!("CARGO_PKG_VERSION")),
         None | Some("--help" | "-h") => println!(
-            "rzsh install [default|minimal|full] | uninstall [--purge] | init zsh | loader | prompt [STATUS] | timings | licenses"
+            "rzsh install [default|minimal|full] | upgrade [--check] | uninstall [--purge] | doctor | init zsh | loader | prompt [STATUS] | timings | licenses"
         ),
         Some("licenses") => print!("{}", include_str!("../THIRD_PARTY_LICENSES.txt")),
         Some("install" | "uninstall") if args.len() <= 2 => install::run(&args)?,
+        Some("upgrade") => match args.get(1).map(String::as_str) {
+            None => upgrade::run(false)?,
+            Some("--check") if args.len() == 2 => upgrade::run(true)?,
+            _ => return Err("usage: rzsh upgrade [--check]".into()),
+        },
+        Some("doctor") => doctor::run()?,
         Some("git") if args.len() >= 2 => {
             let code = git::run(&args[1..])?;
             if code != 0 {

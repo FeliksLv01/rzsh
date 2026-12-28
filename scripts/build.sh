@@ -14,3 +14,18 @@ lipo -archs "$out"
 cd target/dist
 shasum -a 256 rzsh-macos-universal > rzsh-macos-universal.sha256
 cat rzsh-macos-universal.sha256
+version=$(./rzsh-macos-universal --version | cut -d' ' -f2)
+hash=$(cut -d' ' -f1 rzsh-macos-universal.sha256)
+cat >rzsh.json <<JSON
+{
+  "schema": 1,
+  "releases": [{
+    "version": "$version",
+    "assets": [{
+      "name": "rzsh-macos-universal",
+      "url": "https://github.com/FeliksLv01/rzsh/releases/download/v$version/rzsh-macos-universal",
+      "digest": "sha256:$hash"
+    }]
+  }]
+}
+JSON

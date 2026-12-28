@@ -1,9 +1,10 @@
 [package]
 name = "rzsh"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 
 [dependencies]
+self_update = { version = "1.4.0", default-features = false, features = ["ureq", "native-tls", "manifest", "checksums"] }
 gix = { version = "0.91", default-features = false, features = ["status", "sha1", "parallel", "revision"] }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
