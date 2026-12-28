@@ -119,6 +119,14 @@ with tempfile.TemporaryDirectory(prefix='rzsh features ') as tmp:
         [[ $POSTDISPLAY == 'atus --short' ]] || exit 2
         [[ "${{(j:, :)region_highlight}}" == *"6 18 fg=8 memo=rzsh-suggest"* ]] || exit 3
 
+        # Queued motion preserves a suggestion. Typing into the buffer invalidates it.
+        PENDING=1 CURSOR=0
+        _rzsh_suggest
+        [[ $POSTDISPLAY == 'atus --short' ]] || exit 20
+        BUFFER='git xx'
+        _rzsh_suggest
+        [[ -z $POSTDISPLAY ]] || exit 21
+        PENDING=0
         BUFFER='echo 中' CURSOR=6
         _rzsh_suggest
         [[ $POSTDISPLAY == ' hello' ]] || exit 4

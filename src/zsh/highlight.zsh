@@ -73,7 +73,7 @@ _rzsh_paint() {
   [[ $auto == on ]] && flags+=autocd
   [[ -o multios && ! ( $depth -gt 0 && $input == '<'* ) ]] && flags+=multi
   [[ -o ignorebraces || -o ignoreclosebraces ]] && flags+=literal
-  [[ $WIDGET == zle-line-finish ]] && flags+=finish
+  [[ ${_rzsh_finishing:-0} == 1 || $WIDGET == zle-line-finish ]] && flags+=finish
   (( depth > 0 )) && flags+=nested
   if (( ! depth )) && [[ $_rzsh_highlight_brackets == true ]]; then
     local -i levels=0
@@ -82,7 +82,7 @@ _rzsh_paint() {
     done
     flags+=,brackets
     (( levels )) && flags+=",levels:$levels"
-    [[ $WIDGET != zle-line-finish ]] && flags+=",cursor:$(( $#PREBUFFER + CURSOR ))"
+    [[ ${_rzsh_finishing:-0} != 1 && $WIDGET != zle-line-finish ]] && flags+=",cursor:$(( $#PREBUFFER + CURSOR ))"
   fi
   local equals_opt=$options[equals] dir
   emulate -L zsh
@@ -239,17 +239,25 @@ _rzsh_region() {
   region_highlight+=("$1 $2 ${ZSH_HIGHLIGHT_STYLES[$3]:-${ZSH_HIGHLIGHT_STYLES[$fallback]:-$4}} memo=rzsh")
 }
 _rzsh_suggest_clear() {
+  unset _rzsh_suggest_prefix
   POSTDISPLAY=''
   region_highlight=("${(@)region_highlight:#* memo=rzsh-suggest}")
 }
 _rzsh_suggest() {
   [[ ${_rzsh_suggest_on:-false} == true ]] || return 0
   (( $+functions[_zsh_autosuggest_start] )) && return 0
-  _rzsh_suggest_clear
-  if [[ -z $BUFFER || -n $PREBUFFER || $CURSOR -ne $#BUFFER || $REGION_ACTIVE -ne 0 || $PENDING -ne 0 || $WIDGET == zle-line-finish ]] ||
+  if [[ -z $BUFFER || -n $PREBUFFER || ${_rzsh_finishing:-0} == 1 || $REGION_ACTIVE -ne 0 || $WIDGET == zle-line-finish ]] ||
      [[ $BUFFER == *$'\n'* || $BUFFER == *$'\0'* ]]; then
+    _rzsh_suggest_clear
     return 0
   fi
+  # A queued cursor motion can immediately be followed by an accept key.
+  # Keep the visible suffix only while it still belongs to this buffer.
+  if (( PENDING )); then
+    [[ $BUFFER == "${_rzsh_suggest_prefix-}" ]] || _rzsh_suggest_clear
+    return 0
+  fi
+  _rzsh_suggest_clear
   [[ -z $_rzsh_hello ]] || return 0
   [[ -n $_rzsh_socket ]] || _rzsh_connect || return 0
   local suggestion=''
@@ -260,39 +268,48 @@ _rzsh_suggest() {
     return 0
   fi
   if [[ -n $suggestion ]]; then
+    typeset -g _rzsh_suggest_prefix=$BUFFER
     POSTDISPLAY=$suggestion
     region_highlight+=("$#BUFFER $(( $#BUFFER + $#POSTDISPLAY )) ${_rzsh_suggest_style:-fg=8} memo=rzsh-suggest")
   fi
 }
+# Adapted from zsh-users/zsh-autosuggestions src/widgets.zsh (MIT).
 _rzsh_suggest_accept_all() {
-  if [[ -n $POSTDISPLAY && $CURSOR -eq $#BUFFER ]]; then
-    BUFFER+=$POSTDISPLAY
-    CURSOR=$#BUFFER
-    _rzsh_suggest_clear
-    return 0
+  local -i limit=$#BUFFER ret=0
+  [[ $KEYMAP == vicmd ]] && (( --limit ))
+  if [[ -z $POSTDISPLAY || $CURSOR -ne $limit ]] || (( $+functions[_zsh_autosuggest_start] )); then
+    zle "_rzsh_orig_$WIDGET" -- "$@"
+    return
   fi
-  zle ".$WIDGET"
+  BUFFER+=$POSTDISPLAY
+  _rzsh_suggest_clear
+  if zle; then
+    zle "_rzsh_orig_$WIDGET" -- "$@"
+    ret=$?
+  fi
+  CURSOR=$#BUFFER
+  [[ $KEYMAP == vicmd ]] && (( --CURSOR ))
+  return $ret
 }
 _rzsh_suggest_accept_word() {
-  if [[ -n $POSTDISPLAY && $CURSOR -eq $#BUFFER ]]; then
-    emulate -L zsh
-    setopt extendedglob
-    local match
-    if [[ $POSTDISPLAY == (#b)([[:space:]]#[^[:space:]]#)* ]]; then
-      match=$match[1]
-    else
-      match=$POSTDISPLAY
-    fi
-    BUFFER+=$match
-    CURSOR=$#BUFFER
-    POSTDISPLAY=${POSTDISPLAY#"$match"}
-    region_highlight=("${(@)region_highlight:#* memo=rzsh-suggest}")
-    if [[ -n $POSTDISPLAY ]]; then
-      region_highlight+=("$#BUFFER $(( $#BUFFER + $#POSTDISPLAY )) ${_rzsh_suggest_style:-fg=8} memo=rzsh-suggest")
-    fi
-    return 0
+  if [[ -z $POSTDISPLAY ]] || (( $+functions[_zsh_autosuggest_start] )); then
+    zle "_rzsh_orig_$WIDGET" -- "$@"
+    return
   fi
-  zle ".$WIDGET"
+  # Let the bound ZLE widget decide word boundaries, including WORDCHARS.
+  local original=$BUFFER
+  BUFFER+=$POSTDISPLAY
+  zle "_rzsh_orig_$WIDGET" -- "$@"
+  local -i ret=$? pos=$CURSOR
+  [[ $KEYMAP == vicmd ]] && (( ++pos ))
+  if (( pos > $#original )); then
+    POSTDISPLAY=${BUFFER[pos+1,-1]}
+    BUFFER=${BUFFER[1,pos]}
+    typeset -g _rzsh_suggest_prefix=$BUFFER
+  else
+    BUFFER=$original
+  fi
+  return $ret
 }
 _rzsh_suggest_record() {
   [[ ${_rzsh_suggest_on:-false} == true && -n ${_rzsh_socket-} && -n ${1-} && $1 != *$'\0'* ]] || return 0
@@ -314,12 +331,26 @@ zmodload zsh/parameter
 [[ -o interactive ]] && zmodload zsh/zle
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-pre-redraw _rzsh_highlight
-add-zle-hook-widget line-finish _rzsh_highlight
+# add-zle-hook-widget sets WIDGET to the hook's name, not zle-line-finish.
+_rzsh_line_finish() {
+  local _rzsh_finishing=1
+  _rzsh_highlight
+}
+add-zle-hook-widget line-finish _rzsh_line_finish
 if [[ ${_rzsh_suggest_on:-false} == true ]] && (( ! $+functions[_zsh_autosuggest_start] )); then
-  zle -N forward-char _rzsh_suggest_accept_all
-  zle -N end-of-line _rzsh_suggest_accept_all
-  zle -N vi-end-of-line _rzsh_suggest_accept_all
-  zle -N forward-word _rzsh_suggest_accept_word
+  zmodload zsh/zleparameter
+  () {
+    local widget action
+    for widget in forward-char end-of-line vi-forward-char vi-end-of-line vi-add-eol \
+                  forward-word emacs-forward-word vi-forward-word vi-forward-word-end; do
+      case ${widgets[$widget]-} in
+        ''|user:_rzsh_suggest_accept_*) continue ;;
+      esac
+      action=all
+      [[ $widget == *forward-word* ]] && action=word
+      zle -A "$widget" "_rzsh_orig_$widget" && zle -N "$widget" "_rzsh_suggest_accept_$action"
+    done
+  }
   autoload -Uz add-zsh-hook
   add-zsh-hook preexec _rzsh_suggest_record
 fi

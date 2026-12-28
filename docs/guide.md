@@ -40,7 +40,9 @@ highlight_max_len = 4096
 autosuggest_style = "fg=8"
 ```
 
-启用 `autosuggestions` 后，会复用同一个常驻 Rust 进程与 Unix socket，在内存中缓存 `$HISTFILE`（文件变更时自动重载，兼容 `EXTENDED_HISTORY` 与 UTF-8 metafied 历史记录）并同步当前会话新执行的命令。按 `→` / `End` / `Ctrl+E` 采纳整条建议，按 `Alt+F` / `Ctrl+→` 逐词采纳；若已加载外部 `zsh-autosuggestions` 会自动让出。运行 `rzsh doctor` 可一键检查配置、`.zshrc` 冲突、缓存权限与 Git 耗时。
+启用 `autosuggestions` 后，会复用同一个常驻 Rust 进程与 Unix socket，在内存中缓存 `$HISTFILE`（文件变更时自动重载，兼容 `EXTENDED_HISTORY` 与 UTF-8 metafied 历史记录）并同步当前会话新执行的命令。
+
+按键行为参考 [zsh-autosuggestions](https://github.com/zsh-users/zsh-autosuggestions/tree/85919cd/src)。回车只执行已输入的内容并清除灰色建议，`Tab` 保留普通补全。按 `→` / `End` / `Ctrl+E` 采纳整条建议，按 `Alt+F` / `Ctrl+→` 按 Zsh 的分词规则逐词采纳。若已加载外部 `zsh-autosuggestions` 会自动让出。运行 `rzsh doctor` 可一键检查配置、`.zshrc` 冲突、缓存权限与 Git 耗时。
 
 启用高亮后，每个交互式终端会在初始化时异步启动一个 Rust 进程，通过私有 Unix socket 复用连接。输入不会作为命令行参数传递或写入日志。进程就绪前可以正常输入，连接完成后会重新着色。超过 `highlight_max_len` 字符（默认 4096，设为 `0` 关闭字符数限制，单次请求仍有 100 万个词元的保护上限）的输入跳过高亮。外部 zsh-syntax-highlighting 已加载时，内置钩子会让出重绘。项目未实现上游其他高亮器（如 pattern/cursor/root）和全部样式选项。
 
