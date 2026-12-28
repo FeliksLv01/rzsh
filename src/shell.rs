@@ -138,6 +138,9 @@ pub fn init(c: &Config) -> io::Result<()> {
     )?;
     writeln!(out, "{}", include_str!("init.zsh"))?;
     let has = |m| c.modules.contains(&m);
+    if has(Highlighting) {
+        writeln!(out, "{}", include_str!("zsh/highlight-start.zsh"))?;
+    }
     if has(Completion) || has(Git) || has(Directories) {
         writeln!(
             out,

@@ -1,10 +1,10 @@
 // Port of parts of zsh-syntax-highlighting 0.8.0 main-highlighter.
 // See THIRD_PARTY_LICENSES.txt. Zsh supplies (z) tokens and live shell facts.
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
     fmt::Write as _,
     io::{self, BufRead, BufReader, Write},
     os::unix::net::UnixListener,
-    time::{Duration, Instant},
 };
 
 fn precommand(s: &str) -> Option<&'static str> {
@@ -751,19 +751,17 @@ pub fn serve() -> io::Result<()> {
     listener.set_nonblocking(true)?;
     writeln!(io::stdout(), "{}", path.display())?;
     io::stdout().flush()?;
-    let start = Instant::now();
-    let (stream, _) = loop {
-        match listener.accept() {
-            Ok(pair) => break pair,
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock
-                    && start.elapsed() < Duration::from_secs(2) =>
-            {
-                std::thread::sleep(Duration::from_micros(100))
-            }
-            Err(e) => return Err(e),
-        }
+    // Wait in the kernel while the shell finishes .zshrc. Abandon the
+    // private socket if the editor never gets as far as its first prompt.
+    let timeout = Timespec {
+        tv_sec: 10,
+        tv_nsec: 0,
     };
+    let mut ready = [PollFd::new(&listener, PollFlags::IN)];
+    if poll(&mut ready, Some(&timeout))? == 0 {
+        return Ok(());
+    }
+    let (stream, _) = listener.accept()?;
     stream.set_nonblocking(false)?;
     drop(listener);
     drop(dir);

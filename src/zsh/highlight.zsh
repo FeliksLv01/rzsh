@@ -1,16 +1,3 @@
-# Use the shell's tokenizer and command tables, as in upstream main.
-_rzsh_connect() {
-  local hello sock REPLY
-  zmodload zsh/net/socket || return 1
-  exec {hello}< <(exec "$_rzsh_bin" highlight)
-  {
-    IFS= read -rt 1 -u $hello sock || return 1
-    zsocket "$sock" || return 1
-    typeset -g _rzsh_socket=$REPLY
-  } always {
-    exec {hello}<&-
-  }
-}
 # Upstream removes one escape layer per backtick and translates offsets back.
 _rzsh_backtick() {
   local text=$1 unescaped='' char
@@ -213,7 +200,8 @@ _rzsh_highlight() {
   (( $+functions[_zsh_highlight] )) && return 0
   region_highlight=("${(@)region_highlight:#* memo=rzsh}")
   if (( $#BUFFER && $#PREBUFFER + $#BUFFER <= 4096 && ! PENDING )) && [[ $PREBUFFER$BUFFER != *$'\0'* ]]; then
-    _rzsh_paint
+    # A key can arrive before the worker. Let the ready widget redraw it.
+    [[ -z $_rzsh_hello ]] && _rzsh_paint
   fi
   return 0
 }

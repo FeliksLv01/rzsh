@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='rzsh install ') as tmp:
     cfg = root/'.config/rzsh.toml'
     def run(*args):
         subprocess.run(args, check=True, env=env, cwd=root)
-    run(exe,'install','full')
+    run(exe,'install')
     cfg.write_text(cfg.read_text()+'\n# local edit\n')
     run(exe,'install','minimal')
     assert 'local edit' in cfg.read_text() and rc.read_text().count('>>> rzsh')==1

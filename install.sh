@@ -8,8 +8,8 @@ install_rzsh() {
   esac
   [ "$#" -le 1 ] || exit 2
   [ "$(uname -s)" = Darwin ] || { echo 'This binary requires macOS' >&2; exit 1; }
-  url=https://github.com/FeliksLv01/rzsh/releases/download/v0.1.0/rzsh-macos-universal
-  expected=9b593b01a74a818f15cc6afb069c9615a18e2a197703a4d750aaa48d961c268c
+  url=https://github.com/FeliksLv01/rzsh/releases/download/v0.1.1/rzsh-macos-universal
+  expected=6fb24089934f34a29ee5100e3986eceea85dc67a0bd75ce31843a01a15f0be03
   tmp=$(mktemp -d)
   trap 'rm -f "$tmp/rzsh"; rmdir "$tmp"' EXIT
   curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url" -o "$tmp/rzsh"

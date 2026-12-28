@@ -1,5 +1,5 @@
 # Enable any of git, completion, directories, history, key-bindings, shell, highlighting.
-modules = ["git", "completion"]
+modules = ["git", "completion", "directories", "history", "key-bindings", "shell", "highlighting"]
 
 # Git prompt, independent of the git module.
 git_status = true

@@ -3,6 +3,7 @@ setopt no_unset
 typeset -a region_highlight
 typeset -r root=${1:A}
 _rzsh_bin=$PWD/target/release/rzsh
+source src/zsh/highlight-start.zsh
 source src/zsh/highlight.zsh
 unsetopt no_unset
 source "$root/zsh-syntax-highlighting.zsh" || exit 2
