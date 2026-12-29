@@ -8,15 +8,15 @@ install_rzsh() {
   esac
   [ "$#" -le 1 ] || exit 2
   [ "$(uname -s)" = Darwin ] || { echo 'This binary requires macOS' >&2; exit 1; }
-  version=0.1.5
+  version=0.1.6
   arch=$(uname -m)
   # Rosetta reports x86_64 even on Apple Silicon.
   if [ "$arch" = x86_64 ] && [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
     arch=arm64
   fi
   case "$arch" in
-    arm64) expected=b3c38a6c39fe704e542a5ea23f3934807049c798f8ce0af623a6aef9ff40bbbf ;;
-    x86_64) expected=c1a497e7839fb011ba65af94be8d3a2147cd1531169a493b922f03cc80c16faa ;;
+    arm64) expected=98d4b7a3084310f8edbda0d145a74a32f93cf0e93d9c960b709a70dd38c86591 ;;
+    x86_64) expected=763dfaca4a041e61f6c91bf728151c3ee3a8178d4b63a77db1f0ad2a52608a25 ;;
     *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
   esac
   url="https://github.com/FeliksLv01/rzsh/releases/download/v$version/rzsh-macos-$arch"

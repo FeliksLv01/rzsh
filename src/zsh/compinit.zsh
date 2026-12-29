@@ -69,13 +69,20 @@ _rzsh_audit() {
 _rzsh_finish_completion() {
   local dump="$_rzsh_cache/completions-$HOST-$ZSH_VERSION" count
   local -a header
-  autoload -Uz compinit
   if [[ -n $_rzsh_audit_fd ]]; then
     IFS= read -r -u "$_rzsh_audit_fd" count || count=
     exec {_rzsh_audit_fd}<&-
     unset _rzsh_audit_fd
+    # A plugin may have run compinit while the audit was pending. Restoring
+    # our dump again would discard the registrations it just made.
+    if (( $+functions[compdef] && $+_comps && $+_comp_setup )); then
+      unset _rzsh_paths
+      _rzsh_register_modules
+      return 0
+    fi
     unfunction compdef
   fi
+  autoload -Uz compinit
   if [[ -n $count && "$_rzsh_paths" == "${(j: :)${(@q)fpath}}" && -s $dump && -O $dump ]] &&
       IFS=$' \t' read -rA header < "$dump" &&
       [[ $header[1] == '#files:' && $header[2] == $count && $header[4] == "$ZSH_VERSION" ]]; then
@@ -95,8 +102,11 @@ _rzsh_finish_completion() {
 
 if (( $+functions[compdef] )); then
   _rzsh_register_modules
-elif [[ $_rzsh_parallel == true && -o interactive && -t 0 && -z $ZSH_EXECUTION_STRING &&
+elif [[ $_rzsh_parallel == true && ! -v _comp_setup && -o interactive && -t 0 && -z $ZSH_EXECUTION_STRING &&
         -s "$_rzsh_cache/completions-$HOST-$ZSH_VERSION" ]]; then
+  # Bun and similar scripts probe for compinit before calling compdef.
+  # Advertise it now so they use our deferred compdef instead of reinitializing.
+  autoload -Uz compinit
   typeset -g _rzsh_paths="${(j: :)${(@q)fpath}}"
   exec {_rzsh_audit_fd}< <(_rzsh_audit)
   compdef() {
